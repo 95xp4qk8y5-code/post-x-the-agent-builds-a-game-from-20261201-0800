@@ -1,11 +1,12 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const BOT_DIR = process.env.MAKEFUN_BOT_DIR ?? '/bot';
 const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-const POST_URL_RE = /^https:\/\/(?:(?:www\.|mobile\.)?(?:x|twitter)\.com)\/[A-Za-z0-9_]{1,15}\/status\/[0-9]{1,25}$/;
+const POST_URL_RE =
+  /^https:\/\/(?:(?:www\.|mobile\.)?(?:x|twitter)\.com)\/(?:[A-Za-z0-9_]{1,15}|i\/web)\/status\/[0-9]{1,25}(?:[?#].*)?$/;
 
-function loadValidatedPost(botDir: string): string {
+function loadValidatedPostBytes(botDir: string): Buffer {
   const sourcePath = join(botDir, 'POST.json');
   const rawBytes = readFileSync(sourcePath);
   if (rawBytes.byteLength === 0 || rawBytes.byteLength > 16384) {
@@ -18,17 +19,25 @@ function loadValidatedPost(botDir: string): string {
   }
 
   const postUrl = parsed.url;
-  if (typeof postUrl !== 'string' || !POST_URL_RE.test(postUrl)) {
+  if (typeof postUrl !== 'string' || !POST_URL_RE.test(postUrl.trim())) {
     throw new Error(`Invalid X post status URL in POST.json: ${String(postUrl)}`);
   }
 
-  return `${JSON.stringify({ url: postUrl }, null, 2)}\n`;
+  return rawBytes;
 }
 
 function main(): void {
-  const canonicalJson = loadValidatedPost(BOT_DIR);
+  const payload = loadValidatedPostBytes(BOT_DIR);
   mkdirSync(OUTPUT_DIR, { recursive: true });
-  writeFileSync(join(OUTPUT_DIR, 'POST.json'), canonicalJson, 'utf8');
+  const destPath = join(OUTPUT_DIR, 'POST.json');
+  const tempPath = join(OUTPUT_DIR, '.POST.json.tmp');
+  writeFileSync(tempPath, payload);
+  renameSync(tempPath, destPath);
+
+  const verifyBytes = readFileSync(destPath);
+  if (!verifyBytes.equals(payload)) {
+    throw new Error('Output POST.json verification mismatch');
+  }
 }
 
 main();
